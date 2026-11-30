@@ -5,11 +5,16 @@ import org.apache.spark.mllib.linalg.{Vector, Vectors}
 
 
 object HighlyVariableGenes {
-  // Seurat v1-style HVG selection (scanpy flavor="seurat"). The input matrix is
-  // a log1p-normalized count matrix; per gene the dispersion is
-  // log(variance / mean) (logVMR) computed on the un-logged counts, genes are
-  // binned by log1p(mean), and the dispersion is z-score normalized within each
-  // bin. Returns the gene indices with the top_k normalized dispersions.
+  // scanpy flavor="seurat" HVG selection, as used by the old pipeline
+  // (old_pipeline/scanpy_test/scanpy_wf.py). The input matrix is
+  // log1p-normalized; following scanpy, statistics are computed on
+  // expm1(matrix) (the normalized counts): per gene the dispersion is
+  // log(variance / mean) (logVMR), genes are binned into n_bins equal-width
+  // bins over log1p(mean), and the dispersion is z-score normalized within
+  // each bin. With top_k > 0 (n_top_genes in scanpy) the mean/dispersion
+  // cutoffs are ignored and selection is purely by normalized dispersion.
+  // Returns the selected gene indices in ascending gene order, matching
+  // scanpy's column subset (adata[:, highly_variable]).
   def fit(matrix: RDD[Vector], rows: Long, n_bins: Int, top_k: Int) : List[Int] = {
     val counts = matrix.map(v => Vectors.dense(v.toArray.map(math.expm1)))
     val means = genes_mean(counts, rows)
@@ -35,7 +40,8 @@ object HighlyVariableGenes {
   }
 
   def genes_variance(matrix: RDD[Vector], means: Vector, len: Long) : Vector = {
-    // Sample variance: mean of (v - mean(v)) squared with an n - 1 denominator.
+    // Sample variance: mean of (v - mean(v)) squared with an n - 1 denominator
+    // (the R convention, as in scanpy's _get_mean_var).
     val mean_values = means.toArray
     val variance = matrix
       .map(b => {
@@ -63,34 +69,19 @@ object HighlyVariableGenes {
   }
 
   def bin(means: Vector, n_bins: Int) : List[List[Int]] = {
-    var data: List[List[Int]] = List()
-
+    // Equal-width bins over [min, max], as pandas.cut: a value on a bin edge
+    // belongs to the bin on its right, and min goes to bin 0.
     val mean_values = means.toArray
     val min_v = mean_values.min
-    val max_v = mean_values.max + 0.1
+    val max_v = mean_values.max
     val bin_range = (max_v - min_v) / n_bins.toDouble
-
-    var current_bin: List[Int] = List()
-    var current_min = min_v
-    var current_max = min_v + bin_range
-
-    val sorted = mean_values
-      .zipWithIndex
+    mean_values.indices
+      .groupBy(i =>
+        if (bin_range == 0.0) 0
+        else math.min(n_bins - 1, ((mean_values(i) - min_v) / bin_range).toInt))
+      .toList
       .sortBy(_._1)
-      .foreach{case (v, i) =>
-        // Since the list is sorted, checking the min is not needed.
-        if (v >= current_max) {
-          data :+= current_bin
-          current_bin = List()
-          while (v >= current_max) {
-            current_min += bin_range
-            current_max += bin_range
-          }
-        }
-        current_bin :+= i
-      }
-    data :+= current_bin
-    data
+      .map(_._2.toList)
   }
 
   def bin_dispersion_mean(bin: List[Int], dispersions: Array[Double]): Double = {
@@ -118,13 +109,24 @@ object HighlyVariableGenes {
   }
 
   def rank_genes(normalized_dispersions: Array[Double], top_k: Int): List[Int] = {
-    // The array is indexed by gene id, so the returned ranks are gene indices.
-    // NaN dispersions sort last and drop out of the top_k.
-    val ranks = normalized_dispersions.zipWithIndex.sortBy(-_._1).toList
-    if (top_k > 0) {
-      ranks.take(top_k).map(_._2)
+    if (top_k <= 0) {
+      // no n_top_genes: all genes, ranked by descending normalized dispersion
+      // (NaN last)
+      normalized_dispersions.zipWithIndex.sortBy(-_._1).map(_._2).toList
     } else {
-      ranks.map(_._2)
+      // scanpy n_top_genes selection: the cutoff is the top_k-th largest
+      // finite normalized dispersion; every gene whose nan_to_num value is
+      // >= cutoff is selected (ties can select more than top_k genes).
+      val finite = normalized_dispersions.filterNot(_.isNaN)
+      val k = math.min(top_k, finite.length)
+      if (k == 0) {
+        List.empty
+      } else {
+        val cutoff = finite.sorted(Ordering[Double].reverse)(k - 1)
+        normalized_dispersions.zipWithIndex.collect {
+          case (v, i) if (if (v.isNaN) 0.0 else v) >= cutoff => i
+        }.toList
+      }
     }
   }
 
