@@ -127,7 +127,12 @@ object Pipeline {
     }
     mat.zip(rowSums).map{case (row, sum) => {
       val rate = target_row_sum / sum
-      Vectors.dense(row.toArray.map(_ * rate))
+      row match {
+        // keep sparse rows sparse: zeros stay zero under scaling, so the
+        // dense 27998-wide vector (224 KB/row) is never materialized
+        case sv : SparseVector => Vectors.sparse(sv.size, sv.indices, sv.values.map(_ * rate))
+        case _ => Vectors.dense(row.toArray.map(_ * rate))
+      }
     }}
   }
 
@@ -168,7 +173,12 @@ object Pipeline {
   }
 
   def log1p_matrix(mat: RDD[Vector]) : RDD[Vector] = {
-    mat.map(row => Vectors.dense(row.toArray.map(math.log1p)))
+    mat.map(row => row match {
+      // log1p(0) == 0, so sparse rows stay sparse and we never build the
+      // dense 224 KB/row vector
+      case sv : SparseVector => Vectors.sparse(sv.size, sv.indices, sv.values.map(math.log1p))
+      case _ => Vectors.dense(row.toArray.map(math.log1p))
+    })
   }
 
   def keep_highly_variable(mat: RDD[Vector], ranks: List[Int], cols: Int) : RowMatrix = {
