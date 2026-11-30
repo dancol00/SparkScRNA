@@ -29,8 +29,13 @@ obs_names = [f"CELL-{i:04d}" for i in range(N_CELLS)]
 # gene baseline means: log-uniform in [0.5, 8]; MT genes modest; 60 rare genes
 base = np.exp(rng.uniform(np.log(0.5), np.log(8.0), N_GENES))
 base[:N_MT] = 0.3
-rare = rng.choice(np.arange(N_MT, N_GENES), size=60, replace=False)
-base[rare] = 0.0
+rare_all = rng.choice(np.arange(N_MT, N_GENES), size=60, replace=False)
+# 40 rare genes: nonzero only in 1-2 cells that survive the cell filter
+# (dropped by min_cells=3 under BOTH filter orders); 20 doomed genes:
+# nonzero in >=3 cells that all fail the cell filter (dropped only when the
+# gene mask is counted AFTER cell filtering — exercises CORRECTNESS.md #4)
+rare, doomed = rare_all[:40], rare_all[40:]
+base[rare_all] = 0.0
 
 # 5 latent factors -> strong low-rank structure (well-separated PCs)
 n_factors = 5
@@ -50,9 +55,14 @@ size = np.full(N_GENES, 80.0)
 size[signal_genes] = 4.0
 size[:N_MT] = 50.0
 counts = rng.negative_binomial(size[None, :], size[None, :] / (size[None, :] + mu)).astype(np.int64)
-# rare-gene spikes in 1-2 cells
+# cells far below the min_genes=200 threshold, so the doomed-gene spikes below
+# cannot push them across it
+failing = np.where(np.count_nonzero(counts, axis=1) < 190)[0]
 for g in rare:
     cells = rng.choice(np.arange(30, N_CELLS), size=int(rng.integers(1, 3)), replace=False)
+    counts[cells, g] = rng.poisson(20, len(cells))
+for g in doomed:
+    cells = rng.choice(failing, size=int(rng.integers(3, 6)), replace=False)
     counts[cells, g] = rng.poisson(20, len(cells))
 
 X = counts.astype(np.float32)

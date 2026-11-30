@@ -2,9 +2,12 @@
 
 Reference input and per-stage results produced by the old pipeline
 (`old_pipeline/scanpy_test/scanpy_wf.py`, runTest) on a small synthetic
-fixture (400 cells x 1500 genes, seeded). The Spark stages in
-`src/main/scala/distributed/` are tested against these files in
-`src/test/scala/distributed/ParitySpec.scala`.
+fixture (400 cells x 1500 genes, seeded). The fixture includes 60 zero-baseline
+genes: 40 spiked in 1-2 surviving cells and 20 "doomed" genes spiked in >=3
+cells that all fail the min_genes=200 cell filter — the doomed ones are kept
+as all-zero columns only if the gene mask is counted before cell filtering
+(CORRECTNESS.md #4). The Spark stages in `src/main/scala/distributed/` are
+tested against these files in `src/test/scala/distributed/ParitySpec.scala`.
 
 Files (cells x genes unless noted):
 
