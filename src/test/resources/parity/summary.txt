@@ -1,0 +1,5 @@
+scanpy 1.9.8
+input 400x1500
+filtered 374x1440 (pre-HVG)
+hvg 1000
+pca_X (374, 50)
