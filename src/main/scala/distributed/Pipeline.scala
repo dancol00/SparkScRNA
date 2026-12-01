@@ -28,6 +28,7 @@ object Pipeline {
     var start = System.currentTimeMillis()
     val input = config("type") match {
       case "sparse" => read_sparse_csv(config("input"))(ss)
+      case "parquet" => read_parquet(config("input"))(ss)
       case _ => read_dense_csv(config("input"))(sc)
     }
     input.persist(StorageLevel.MEMORY_AND_DISK_SER)
@@ -45,8 +46,8 @@ object Pipeline {
 
     start = System.currentTimeMillis()
     val kr = filter_cells_mask(input, 200)
-    val kc = filter_genes_mask(input, 3)
     val filtered_matrix_t = remove_rows_with_mask(input, kr)
+    val kc = filter_genes_mask(filtered_matrix_t, 3)
     val filtered_matrix = remove_columns_with_mask(filtered_matrix_t, kc)
     val rows = kr.filter(_ == true).count()
     elapsed = System.currentTimeMillis() - start
@@ -100,6 +101,24 @@ object Pipeline {
         // val data = iter.toArray.sortBy(_._1).unzip
         Vectors.sparse(27998, iter.toSeq)}
       }
+  }
+
+  /** Read the parquet layout produced by scripts/hdf5converter (see
+    * docs/HDF5_CONVERTER.md): `input` is the converter output directory,
+    * containing input_cells.parquet (cell_id: string, indices: array<int>,
+    * values: array<double>, one row per cell, indices sorted ascending) and
+    * input_var.parquet (one row per gene). One row per cell means no
+    * groupBy shuffle, unlike read_sparse_csv. The var table is tiny (~30k
+    * rows) and is read driver-side only to learn nGenes. */
+  def read_parquet(input: String)(ss: SparkSession) : RDD[Vector] = {
+    val nGenes = ss.read.parquet(s"$input/input_var.parquet").count().toInt
+    ss.read
+      .parquet(s"$input/input_cells.parquet")
+      .rdd
+      .map(row => Vectors.sparse(
+        nGenes,
+        row.getAs[Seq[Int]]("indices").toArray,
+        row.getAs[Seq[Double]]("values").toArray))
   }
 
   def genes_count(mat: RDD[Vector]) : Vector = {
