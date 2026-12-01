@@ -1,0 +1,29 @@
+[project]
+name = "hdf5converter"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "dancol00", email = "danielecolucci2000@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "h5py>=3.12",
+    "numpy>=2.2",
+    "pyarrow>=18.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+]
+
+[project.scripts]
+hdf5converter = "hdf5converter:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
