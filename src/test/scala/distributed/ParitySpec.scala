@@ -157,4 +157,35 @@ class ParitySpec extends AnyFunSuite {
       assert(rel < 1e-2, s"EVR $j: scala $scalaEvr vs scanpy ${evr(j)} (rel $rel)")
     }
   }
+
+  test("read_parquet reproduces the dense CSV fixture (converter layout)") {
+    import spark.implicits._
+    val dense = denseCsv("input.csv")
+    val expected = matrix("input.csv")
+    val nGenes = expected.head.length
+
+    // write the same matrix in the scripts/hdf5converter parquet layout
+    val dir = java.nio.file.Files.createTempDirectory("parquet_fixture").toString
+    val cells = dense.zipWithIndex().map { case (v, i) =>
+      val nz = v.toArray.zipWithIndex.filter(_._1 != 0.0)
+      (s"CELL-$i", nz.map(_._2).toArray, nz.map(_._1).toArray)
+    }.toDF("cell_id", "indices", "values")
+    // single part-file so collect() order is preserved; across multiple
+    // part-files Spark does not guarantee read order (cell_id is a column,
+    // so order-sensitive consumers must key on it, not on row position)
+    cells.coalesce(1).write.parquet(s"$dir/input_cells.parquet")
+    val vars = (0 until nGenes).map(i => (i, s"ENSG$i", s"GENE-$i", false))
+      .toDF("gene_id", "feature_id", "name", "mt")
+    vars.write.parquet(s"$dir/input_var.parquet")
+
+    val actual = Pipeline.read_parquet(dir)(spark).collect().map(_.toArray)
+    assert(actual.length === expected.length,
+      s"cell count: parquet ${actual.length} vs csv ${expected.length}")
+    assert(actual.head.length === nGenes, s"gene count: parquet ${actual.head.length} vs csv $nGenes")
+    // counts are integers stored as doubles -> exact match
+    var mismatches = 0L
+    for (i <- actual.indices; j <- actual(i).indices)
+      if (actual(i)(j) != expected(i)(j)) mismatches += 1
+    assert(mismatches === 0L, s"$mismatches mismatching entries in parquet-read matrix")
+  }
 }
